@@ -11,6 +11,7 @@
   import Playlists from "$lib/Playlists.svelte";
   import SearchTab from "$lib/SearchTab.svelte";
   import Songs from "$lib/Songs.svelte";
+  import Youtube from "$lib/Youtube.svelte";
   import Notification from "$lib/Notification.svelte";
 
   let search = "";
@@ -23,6 +24,10 @@
   let hash = "search";
   let hashId = "";
 
+  // The backend does the real validation
+  const youtubeRegex = /^https?:\/\/((www|m|music)\.)?(youtube\.com|youtu\.be)\//i;
+  $: isYoutube = youtubeRegex.test(search.trim());
+
   onMount(() => {
     window.addEventListener("hashchange", () => {
       hash = window.location.hash.substring(1).split("-")[0];
@@ -32,7 +37,7 @@
   $: {
     clearTimeout(timeout);
     albums = [];
-    if (search.length) {
+    if (search.length && !youtubeRegex.test(search.trim())) {
       timeout = setTimeout(() => {
         let searchType = "album";
         if (tabSearch === "Songs") {
@@ -79,7 +84,7 @@
     <input
       type="text"
       bind:value={search}
-      placeholder="Search for something..."
+      placeholder="Search or paste a YouTube link..."
     />
     <button
       onclick={clear}
@@ -92,7 +97,9 @@
       class:button-hover={buttonHover}>clear</button
     >
   </div>
-  {#if search}
+  {#if isYoutube}
+    <Youtube url={search.trim()} />
+  {:else if search}
     <SearchTab
       bind:activeTab={tabSearch}
       tabs={["Songs", "Albums", "Artists", "Playlists"]}

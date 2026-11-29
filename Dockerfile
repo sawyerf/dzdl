@@ -1,5 +1,5 @@
 # Étape 1 : Build du frontend Svelte
-FROM node:24-alpine AS front-build
+FROM node:24-alpine3.20 AS front-build
 
 WORKDIR /app/front
 COPY front/*.json ./
@@ -7,15 +7,18 @@ RUN npm ci
 COPY front/ .
 RUN npm run build
 
-# Étape 2 : back avec Node/Express + Python + streamrip
-FROM node:24-alpine
+# Étape 2 : back avec Node/Express + Python + streamrip + yt-dlp
+FROM node:24-alpine3.20
 
 # Installer Python et pip
-RUN apk add --no-cache python3 py3-pip
+RUN apk add --no-cache python3 py3-pip ffmpeg
 
 # Installer streamrip via pip
-RUN pip3 install --break-system-packages --no-cache-dir streamrip
+RUN pip3 install --break-system-packages --no-cache-dir streamrip==2.1.0
 RUN rip config reset -y
+
+# Installer yt-dlp (téléchargement YouTube en MP3)
+RUN pip3 install --break-system-packages --no-cache-dir -U "yt-dlp[default]"
 
 # Répertoire de travail pour le back
 WORKDIR /app
@@ -32,4 +35,4 @@ ENV NODE_ENV=production
 
 EXPOSE 2130
 
-CMD ["node", "index.js"]
+CMD ["node", "index.js"]

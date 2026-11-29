@@ -5,6 +5,9 @@ const cors = require('cors');
 const { spawn } = require('child_process');
 const TOML = require('smol-toml');
 const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { getYoutubeId } = require('./youtube');
 const PORT = 2130;
 
 const app = express();
@@ -50,6 +53,8 @@ arl = ''
 axios.defaults.headers.common['Cookie'] = `arl=${arl}`;
 const RIP_BIN = process.env.RIP_BIN || 'rip';
 const CONFIG_FILE = process.env.CONFIG_FILE || '/root/.config/streamrip/config.toml';
+const YTDLP_BIN = process.env.YTDLP_BIN || 'yt-dlp';
+const DOWNLOAD_DIR = process.env.DOWNLOAD_DIR || path.join(os.homedir(), 'StreamripDownloads');
 
 // Types possibles
 const TYPE_TRACK = 'track';
@@ -166,7 +171,7 @@ app.get('/download', async (req, res) => {
     }
     downloadings.add(url);
     addNotification(`Starting download for '${name}'`, 'info');
-    const process = spawn(RIP_BIN, ['--no-db', 'url', url], { shell: true });
+    const process = spawn(RIP_BIN, ['--no-db', 'url', url]);
     const stderr = [];
     process.stdout.on('data', (data) => { });
     process.stderr.on('data', (data) => {
@@ -192,6 +197,68 @@ app.get('/download', async (req, res) => {
 
 })
 
+app.get('/youtube', (req, res) => {
+    const id = getYoutubeId(req.query.url);
+
+    if (!id) {
+        return res.status(400).json({ error: 'A valid YouTube video URL is required' });
+    }
+
+    // Rebuilt from the id: the user input is never passed to yt-dlp
+    const url = `https://www.youtube.com/watch?v=${id}`;
+    if (downloadings.has(url)) {
+        addNotification(`Download already in progress for '${url}'`, 'warning');
+        return res.status(400).json({ error: `Download already in progress for ${url}` });
+    }
+    downloadings.add(url);
+    addNotification(`Starting download for '${url}'`, 'info');
+
+    // No shell here, arguments are passed as is
+    const child = spawn(YTDLP_BIN, [
+        '--ignore-config',
+        '--no-playlist',
+        '--js-runtimes', 'node',
+        '--format', 'bestaudio/best',
+        '--extract-audio',
+        '--audio-format', 'mp3',
+        '--audio-quality', '0',
+        '--embed-metadata',
+        '--embed-thumbnail',
+        '--convert-thumbnails', 'jpg',
+        '--paths', DOWNLOAD_DIR,
+        '--output', 'youtube/%(title).150B [%(id)s].%(ext)s',
+        '--no-simulate',
+        '--print', 'after_move:filepath',
+        url,
+    ]);
+    let stdout = '';
+    let stderr = '';
+    let done = false;
+    child.stdout.on('data', (data) => { stdout += data; });
+    child.stderr.on('data', (data) => {
+        console.error(`stderr: ${data}`);
+        stderr += data;
+    });
+
+    // 'close' also fires after 'error', only answer once
+    const finish = (error) => {
+        if (done) return;
+        done = true;
+        downloadings.delete(url);
+        if (error) {
+            addNotification(`Download failed for ${url}: ${error}`, 'error');
+            return res.status(500).json({ error: `Could not download ${url}` });
+        }
+        addNotification(`Download completed for ${path.basename(stdout.trim(), '.mp3')}`, 'success');
+        res.status(200).json({ message: 'Download completed successfully' });
+    };
+    child.on('error', (error) => finish(error.message));
+    child.on('close', (code) => {
+        if (code !== 0) return finish(stderr || `process exited with code ${code}`);
+        finish(stdout.trim() ? null : stderr || 'no file was downloaded');
+    });
+});
+
 // read /root/.config/streamrip/
 // app.get('/config', async (req, res) => {
 //     try {
@@ -213,3 +280,4 @@ server.on('upgrade', (request, socket, head) => {
         wss.emit('connection', ws, request);
     });
 });
+
